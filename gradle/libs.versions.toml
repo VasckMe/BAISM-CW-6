@@ -26,6 +26,7 @@ androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 lokksmith-core = { module = "dev.lokksmith:lokksmith-core", version.ref = "lokksmith" }
+lokksmith-compose = { module = "dev.lokksmith:lokksmith-compose", version.ref = "lokksmith" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

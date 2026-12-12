@@ -19,7 +19,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         addManifestPlaceholders(
-            mapOf("lokksmithRedirectScheme" to "my-app")
+            mapOf("lokksmithRedirectScheme" to "myapp")
         )
     }
 
@@ -56,4 +56,6 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    implementation(libs.lokksmith.core)
+    implementation(libs.lokksmith.compose)
 }
