@@ -15,6 +15,7 @@ import dev.lokksmith.SingletonLokksmithProvider.lokksmith
 import dev.lokksmith.client.Client
 import dev.lokksmith.client.request.flow.AuthFlowResultProvider.Result
 import dev.lokksmith.client.request.flow.authorizationCode.AuthorizationCodeFlow
+import dev.lokksmith.client.request.flow.endSession.EndSessionFlow
 import dev.lokksmith.client.request.parameter.Scope
 import dev.lokksmith.compose.rememberAuthFlowLauncher
 import dev.lokksmith.discoveryUrl
@@ -39,6 +40,8 @@ fun Screen() {
 
     var client by remember { mutableStateOf<Client?>(null) }
     var status by remember { mutableStateOf("Connecting with Keycloak...") }
+    var userInfo by remember { mutableStateOf<String?>(null) }
+    var isLogout by remember { mutableStateOf(false) }
 
     // 1. Create the OIDC client via Discovery
     LaunchedEffect(Unit) {
@@ -61,10 +64,14 @@ fun Screen() {
     // 3. React to the result of the login flow
     LaunchedEffect(launcher.result) {
         when (val result = launcher.result) {
-            is Result.Processing -> status = "Exchanging authorization code for tokens..."
-            is Result.Success -> status = "Logged in!"
-            is Result.Cancelled -> status = "Login cancelled by user"
-            is Result.Error -> status = "Login error: ${result.message}"
+            is Result.Processing ->
+                status = if (isLogout) "Logging out..." else "Exchanging authorization code for tokens..."
+            is Result.Success -> {
+                status = if (isLogout) "Logged out (session ended in Keycloak)" else "Logged in!"
+                if (isLogout) userInfo = null
+            }
+            is Result.Cancelled -> status = if (isLogout) "Logout cancelled" else "Login cancelled by user"
+            is Result.Error -> status = "Error: ${result.message}"
             Result.Undefined -> Unit
         }
     }
@@ -92,6 +99,7 @@ fun Screen() {
                                 scope = setOf(Scope.Profile, Scope.Email), // + "openid" automatically
                             )
                         )
+                        isLogout = false
                         launcher.launch(flow.prepare())
                     } catch (e: Exception) {
                         status = "Error: ${e.message}"
@@ -100,8 +108,106 @@ fun Screen() {
             },
         ) { Text("Log in") }
 
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                scope.launch {
+                    // Use the current token as-is (no auto refresh) – so an expired token gives 401
+                    val accessToken = tokens?.accessToken?.token
+                    if (accessToken == null) {
+                        status = "Error: no Access Token – log in first"
+                        userInfo = null
+                        return@launch
+                    }
+                    try {
+                        status = "Requesting UserInfo..."
+                        val json = UserInfoApi.getUserInfo(accessToken)
+                        userInfo = listOf(
+                            "sub" to json.optString("sub"),
+                            "username" to json.optString("preferred_username"),
+                            "name" to json.optString("name"),
+                            "given_name" to json.optString("given_name"),
+                            "family_name" to json.optString("family_name"),
+                            "email" to json.optString("email"),
+                        ).joinToString("\n") { (k, v) -> "$k: $v" }
+                        status = "UserInfo OK"
+                    } catch (e: HttpStatusException) {
+                        userInfo = null
+                        status = if (e.code == 401) {
+                            "Error 401: Access Token expired or invalid – use Refresh token"
+                        } else {
+                            "Error: ${e.message}"
+                        }
+                    } catch (e: Exception) {
+                        userInfo = null
+                        status = "Error: Keycloak unavailable (${e.message})"
+                    }
+                }
+            },
+        ) { Text("Get user info") }
+
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                scope.launch {
+                    val c = client
+                    if (c == null || tokens == null) {
+                        status = "Error: not logged in – nothing to refresh"
+                        return@launch
+                    }
+                    try {
+                        status = "Refreshing tokens..."
+                        // Lokksmith sends grant_type=refresh_token to the token endpoint
+                        c.refresh()
+                        status = "Tokens refreshed (new Access Token)"
+                    } catch (e: Exception) {
+                        // e.g. refresh token expired or session ended in Keycloak
+                        status = "Refresh error: ${e.message}"
+                    }
+                }
+            },
+        ) { Text("Refresh token") }
+
+        OutlinedButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                scope.launch {
+                    val c = client
+                    if (c == null || tokens == null) {
+                        status = "Already logged out"
+                        return@launch
+                    }
+                    try {
+                        // OIDC RP-Initiated Logout: ends the session in Keycloak,
+                        // Lokksmith then removes local tokens (resetTokens)
+                        val flow = c.endSessionFlow(
+                            EndSessionFlow.Request(redirectUri = AuthConfig.REDIRECT_URI)
+                        )
+                        if (flow == null) {
+                            // provider has no end_session_endpoint -> only local logout
+                            c.resetTokens()
+                            userInfo = null
+                            status = "Logged out locally only"
+                        } else {
+                            isLogout = true
+                            launcher.launch(flow.prepare())
+                        }
+                    } catch (e: Exception) {
+                        status = "Logout error: ${e.message}"
+                    }
+                }
+            },
+        ) { Text("Wyloguj się") }
+
         Card(Modifier.fillMaxWidth()) {
             Text("Status: $status", Modifier.padding(12.dp))
+        }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("User info", style = MaterialTheme.typography.titleMedium)
+                Text(userInfo ?: "No data")
+            }
         }
 
         Card(Modifier.fillMaxWidth()) {
